@@ -132,13 +132,14 @@ io.on("connection", (socket) => {
     }
   });
 
-  socket.on("next-partner", () => {
+  socket.on("next-partner", (interests) => {
     disconnectPair(socket.id);
-    findPartner(socket);
+    findPartner(socket, interests);
   });
 
   socket.on("leave-chat", () => {
     disconnectPair(socket.id);
+    userInterests.delete(socket.id);
   });
 
   socket.on("disconnect", () => {
@@ -773,7 +774,7 @@ function nextPartner() {
   connected = false;
   searching = true;
 
-  socket.emit("next-partner");
+  socket.emit("next-partner", getSelectedInterests());
 
   nextBtn.disabled = true;
   findBtn.disabled = true;
