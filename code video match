@@ -8,8 +8,14 @@ const io = new Server(server);
 
 const PORT = process.env.PORT || 3000;
 
-let waitingUser = null;
+const waitingUsers = [];
+const userInterests = new Map();
 const partners = new Map();
+
+function sharedInterestCount(firstId, secondId) {
+  const first = new Set(userInterests.get(firstId) || []);
+  return (userInterests.get(secondId) || []).filter(item => first.has(item)).length;
+}
 
 app.get("/", (req, res) => {
   res.setHeader("Content-Type", "text/html; charset=utf-8");
@@ -25,29 +31,41 @@ function disconnectPair(id) {
     io.to(partnerId).emit("partner-left");
   }
 
-  if (waitingUser === id) waitingUser = null;
+  const queueIndex = waitingUsers.indexOf(id);
+  if (queueIndex !== -1) waitingUsers.splice(queueIndex, 1);
 }
 
-function findPartner(socket) {
+function findPartner(socket, interests) {
   if (partners.has(socket.id)) return;
 
-  if (waitingUser && waitingUser !== socket.id) {
-    const otherId = waitingUser;
-    waitingUser = null;
+  if (Array.isArray(interests)) {
+    const clean = [...new Set(interests
+      .filter(item => typeof item === "string")
+      .map(item => item.trim().slice(0, 30))
+      .filter(Boolean))].slice(0, 8);
+    userInterests.set(socket.id, clean);
+  }
 
-    if (!io.sockets.sockets.has(otherId)) {
-      waitingUser = socket.id;
-      socket.emit("searching");
-      return;
-    }
+  const queueIndex = waitingUsers.indexOf(socket.id);
+  if (queueIndex !== -1) waitingUsers.splice(queueIndex, 1);
+
+  const candidates = waitingUsers
+    .filter(id => id !== socket.id && io.sockets.sockets.has(id))
+    .map(id => ({ id, score: sharedInterestCount(socket.id, id) }))
+    .sort((a, b) => b.score - a.score);
+
+  if (candidates.length) {
+    const otherId = candidates[0].id;
+    const otherIndex = waitingUsers.indexOf(otherId);
+    if (otherIndex !== -1) waitingUsers.splice(otherIndex, 1);
 
     partners.set(socket.id, otherId);
     partners.set(otherId, socket.id);
 
-    io.to(socket.id).emit("paired", { initiator: true });
-    io.to(otherId).emit("paired", { initiator: false });
+    io.to(socket.id).emit("paired", { initiator: true, sharedInterests: candidates[0].score });
+    io.to(otherId).emit("paired", { initiator: false, sharedInterests: candidates[0].score });
   } else {
-    waitingUser = socket.id;
+    waitingUsers.push(socket.id);
     socket.emit("searching");
   }
 }
@@ -55,8 +73,8 @@ function findPartner(socket) {
 io.on("connection", (socket) => {
   io.emit("online-count", io.engine.clientsCount);
 
-  socket.on("find-partner", () => {
-    findPartner(socket);
+  socket.on("find-partner", (interests) => {
+    findPartner(socket, interests);
   });
 
   socket.on("signal", (data) => {
@@ -125,6 +143,7 @@ io.on("connection", (socket) => {
 
   socket.on("disconnect", () => {
     disconnectPair(socket.id);
+    userInterests.delete(socket.id);
     io.emit("online-count", io.engine.clientsCount);
   });
 });
@@ -203,6 +222,32 @@ video {
   border-radius: 8px;
 }
 
+.interest-panel {
+  margin: 18px 0;
+  padding: 18px;
+  border: 1px solid rgba(255,255,255,.09);
+  border-radius: 18px;
+  background: rgba(19,24,39,.78);
+}
+.interest-panel h3 { margin: 0 0 7px; color: #e9d5ff; }
+.interest-panel p, .interest-panel small { color: #a7b0c2; }
+.interest-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+  gap: 10px;
+  margin: 14px 0;
+}
+.interest-options label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 10px;
+  background: #1a2234;
+  cursor: pointer;
+}
+.interest-options input { flex: 0 0 auto; width: 17px; min-height: 17px; accent-color: #8b5cf6; }
+.interest-panel small { display: block; line-height: 1.5; }
 .status {
   text-align: center;
   margin: 20px;
@@ -467,6 +512,22 @@ input::placeholder { color: var(--vm-muted); }
 
   </div>
 
+  <section class="interest-panel" aria-labelledby="interestTitle">
+    <h3 id="interestTitle">Какво те интересува?</h3>
+    <p>Избери теми, за да намираш хора със сходни интереси.</p>
+    <div class="interest-options">
+      <label><input type="checkbox" class="interest-option" value="музика"> Музика</label>
+      <label><input type="checkbox" class="interest-option" value="филми"> Филми и сериали</label>
+      <label><input type="checkbox" class="interest-option" value="игри"> Игри</label>
+      <label><input type="checkbox" class="interest-option" value="спорт"> Спорт</label>
+      <label><input type="checkbox" class="interest-option" value="пътуване"> Пътуване</label>
+      <label><input type="checkbox" class="interest-option" value="технологии"> Технологии</label>
+      <label><input type="checkbox" class="interest-option" value="изкуство"> Изкуство</label>
+      <label><input type="checkbox" class="interest-option" value="разговори"> Разговори</label>
+    </div>
+    <small>Съвпаденията по интереси се подреждат с приоритет. Ако няма съвпадение, можеш да бъдеш свързан и с друг човек.</small>
+  </section>
+
   <div class="status" id="status">
     Натисни „Намери човек“, за да започнеш.
   </div>
@@ -594,6 +655,11 @@ function createPeer() {
   };
 }
 
+function getSelectedInterests() {
+  return [...document.querySelectorAll(".interest-option:checked")]
+    .map(input => input.value);
+}
+
 async function startSearch() {
   if (!localStream) {
     await startCamera();
@@ -613,7 +679,7 @@ async function startSearch() {
   nextBtn.disabled = true;
 
   statusText.textContent = "Търсим свободен събеседник...";
-  socket.emit("find-partner");
+  socket.emit("find-partner", getSelectedInterests());
 }
 
 socket.on("searching", () => {
@@ -629,7 +695,9 @@ socket.on("paired", async data => {
   findBtn.disabled = true;
   nextBtn.disabled = false;
 
-  statusText.textContent = "Намерихме ти събеседник!";
+  statusText.textContent = data.sharedInterests
+    ? "Намерихме човек със " + data.sharedInterests + " общи интереса! ❤️"
+    : "Намерихме ти събеседник!";
 
   for (const queuedSignal of pendingSignals.splice(0)) {
     await handleSignal(queuedSignal);
