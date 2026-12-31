@@ -65,9 +65,37 @@ io.on("connection", (socket) => {
 
     const hasDescription = data.description && typeof data.description === "object";
     const hasCandidate = data.candidate && typeof data.candidate === "object";
-    if (!hasDescription && !hasCandidate) return;
 
-    io.to(partnerId).emit("signal", data);
+    // Accept exactly one well-formed WebRTC signal payload.
+    if (hasDescription === hasCandidate) return;
+
+    let safeSignal;
+    if (hasDescription) {
+      const { type, sdp } = data.description;
+      if (!["offer", "answer"].includes(type) || typeof sdp !== "string" || sdp.length > 20000) return;
+      safeSignal = { description: { type, sdp } };
+    } else {
+      const candidate = data.candidate;
+      if (
+        typeof candidate.candidate !== "string" ||
+        candidate.candidate.length > 2048 ||
+        (candidate.sdpMid != null && typeof candidate.sdpMid !== "string") ||
+        (candidate.sdpMLineIndex != null && !Number.isInteger(candidate.sdpMLineIndex))
+      ) return;
+
+      safeSignal = {
+        candidate: {
+          candidate: candidate.candidate,
+          sdpMid: candidate.sdpMid ?? null,
+          sdpMLineIndex: candidate.sdpMLineIndex ?? null,
+          usernameFragment: typeof candidate.usernameFragment === "string"
+            ? candidate.usernameFragment.slice(0, 256)
+            : null
+        }
+      };
+    }
+
+    io.to(partnerId).emit("signal", safeSignal);
   });
 
   socket.on("chat-message", (message) => {
@@ -468,7 +496,7 @@ input::placeholder { color: var(--vm-muted); }
     <div class="messages" id="messages"></div>
 
     <form class="chat-form" id="chatForm">
-      <input id="messageInput" placeholder="Напиши съобщение..." autocomplete="off">
+      <input id="messageInput" placeholder="Напиши съобщение..." autocomplete="off" maxlength="1000">
       <button type="submit">Изпрати</button>
     </form>
   </div>
@@ -492,8 +520,24 @@ let localStream = null;
 let peer = null;
 let connected = false;
 let searching = false;
+const MAX_PENDING_CANDIDATES = 50;
+const MAX_PENDING_SIGNALS = 50;
 let pendingCandidates = [];
 let pendingSignals = [];
+
+function queuePendingSignal(signal) {
+  if (pendingSignals.length >= MAX_PENDING_SIGNALS) {
+    // Preserve SDP offer/answer messages; discard excess ICE candidates first.
+    if (signal.description) {
+      const candidateIndex = pendingSignals.findIndex(item => item.candidate);
+      if (candidateIndex === -1) return;
+      pendingSignals.splice(candidateIndex, 1);
+    } else {
+      return;
+    }
+  }
+  pendingSignals.push(signal);
+}
 
 const configuration = {
   iceServers: [
@@ -607,7 +651,7 @@ socket.on("paired", async data => {
 
 async function handleSignal(data) {
   if (!peer) {
-    pendingSignals.push(data);
+    queuePendingSignal(data);
     return;
   }
 
@@ -634,7 +678,7 @@ async function handleSignal(data) {
     if (data.candidate) {
       if (peer.remoteDescription) {
         await peer.addIceCandidate(data.candidate);
-      } else {
+      } else if (pendingCandidates.length < MAX_PENDING_CANDIDATES) {
         pendingCandidates.push(data.candidate);
       }
     }
@@ -736,7 +780,7 @@ function addMessage(author, text) {
 chatForm.addEventListener("submit", event => {
   event.preventDefault();
 
-  const message = messageInput.value.trim();
+  const message = messageInput.value.trim().slice(0, 1000);
 
   if (!message) return;
 
