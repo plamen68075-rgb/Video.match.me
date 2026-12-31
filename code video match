@@ -61,21 +61,27 @@ io.on("connection", (socket) => {
 
   socket.on("signal", (data) => {
     const partnerId = partners.get(socket.id);
-    if (partnerId) {
-      io.to(partnerId).emit("signal", data);
-    }
+    if (!partnerId || !data || typeof data !== "object") return;
+
+    const hasDescription = data.description && typeof data.description === "object";
+    const hasCandidate = data.candidate && typeof data.candidate === "object";
+    if (!hasDescription && !hasCandidate) return;
+
+    io.to(partnerId).emit("signal", data);
   });
 
   socket.on("chat-message", (message) => {
     const partnerId = partners.get(socket.id);
-    if (partnerId) {
-      io.to(partnerId).emit("chat-message", message);
-    }
+    if (!partnerId || typeof message !== "string") return;
+
+    const cleanMessage = message.trim().slice(0, 1000);
+    if (cleanMessage) io.to(partnerId).emit("chat-message", cleanMessage);
   });
 
   socket.on("reaction", (reaction) => {
     const partnerId = partners.get(socket.id);
-    if (partnerId) {
+    const allowedReactions = ["❤️", "😂", "🔥", "😍", "👍"];
+    if (partnerId && allowedReactions.includes(reaction)) {
       io.to(partnerId).emit("reaction", reaction);
     }
   });
@@ -487,6 +493,7 @@ let peer = null;
 let connected = false;
 let searching = false;
 let pendingCandidates = [];
+let pendingSignals = [];
 
 const configuration = {
   iceServers: [
@@ -554,6 +561,7 @@ async function startSearch() {
 
   remoteVideo.srcObject = null;
   pendingCandidates = [];
+  pendingSignals = [];
   connected = false;
   searching = true;
 
@@ -579,6 +587,10 @@ socket.on("paired", async data => {
 
   statusText.textContent = "Намерихме ти събеседник!";
 
+  for (const queuedSignal of pendingSignals.splice(0)) {
+    await handleSignal(queuedSignal);
+  }
+
   if (data.initiator) {
     try {
       const offer = await peer.createOffer();
@@ -593,8 +605,11 @@ socket.on("paired", async data => {
   }
 });
 
-socket.on("signal", async data => {
-  if (!peer) return;
+async function handleSignal(data) {
+  if (!peer) {
+    pendingSignals.push(data);
+    return;
+  }
 
   try {
     if (data.description) {
@@ -626,7 +641,9 @@ socket.on("signal", async data => {
   } catch (error) {
     console.error("WebRTC error:", error);
   }
-});
+}
+
+socket.on("signal", handleSignal);
 
 function closePeer() {
   if (peer) {
@@ -640,6 +657,7 @@ function closePeer() {
 function nextPartner() {
   closePeer();
   pendingCandidates = [];
+  pendingSignals = [];
   connected = false;
   searching = true;
 
@@ -654,6 +672,7 @@ function nextPartner() {
 socket.on("partner-left", () => {
   closePeer();
   pendingCandidates = [];
+  pendingSignals = [];
   connected = false;
 
   nextBtn.disabled = true;
@@ -665,6 +684,7 @@ socket.on("partner-left", () => {
 function stopChat() {
   closePeer();
   pendingCandidates = [];
+  pendingSignals = [];
   connected = false;
   searching = false;
 
