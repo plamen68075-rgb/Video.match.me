@@ -1,16 +1,106 @@
-<!DOCTYPE html>
+const express = require("express");
+const http = require("http");
+const { Server } = require("socket.io");
+
+const app = express();
+const server = http.createServer(app);
+const io = new Server(server);
+
+const PORT = 3000;
+
+let waitingUser = null;
+const partners = new Map();
+
+app.get("/", (req, res) => {
+  res.setHeader("Content-Type", "text/html; charset=utf-8");
+  res.send(page);
+});
+
+function disconnectPair(id) {
+  const partnerId = partners.get(id);
+
+  if (partnerId) {
+    partners.delete(id);
+    partners.delete(partnerId);
+    io.to(partnerId).emit("partner-left");
+  }
+
+  if (waitingUser === id) waitingUser = null;
+}
+
+function findPartner(socket) {
+  if (partners.has(socket.id)) return;
+
+  if (waitingUser && waitingUser !== socket.id) {
+    const otherId = waitingUser;
+    waitingUser = null;
+
+    if (!io.sockets.sockets.has(otherId)) {
+      waitingUser = socket.id;
+      socket.emit("searching");
+      return;
+    }
+
+    partners.set(socket.id, otherId);
+    partners.set(otherId, socket.id);
+
+    io.to(socket.id).emit("paired", { initiator: true });
+    io.to(otherId).emit("paired", { initiator: false });
+  } else {
+    waitingUser = socket.id;
+    socket.emit("searching");
+  }
+}
+
+io.on("connection", (socket) => {
+  io.emit("online-count", io.engine.clientsCount);
+
+  socket.on("find-partner", () => {
+    findPartner(socket);
+  });
+
+  socket.on("signal", (data) => {
+    const partnerId = partners.get(socket.id);
+    if (partnerId) {
+      io.to(partnerId).emit("signal", data);
+    }
+  });
+
+  socket.on("chat-message", (message) => {
+    const partnerId = partners.get(socket.id);
+    if (partnerId) {
+      io.to(partnerId).emit("chat-message", message);
+    }
+  });
+
+  socket.on("reaction", (reaction) => {
+    const partnerId = partners.get(socket.id);
+    if (partnerId) {
+      io.to(partnerId).emit("reaction", reaction);
+    }
+  });
+
+  socket.on("next-partner", () => {
+    disconnectPair(socket.id);
+    findPartner(socket);
+  });
+
+  socket.on("leave-chat", () => {
+    disconnectPair(socket.id);
+  });
+
+  socket.on("disconnect", () => {
+    disconnectPair(socket.id);
+    io.emit("online-count", io.engine.clientsCount);
+  });
+});
+
+const page = `<!DOCTYPE html>
 <html lang="bg">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="theme-color" content="#000000">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black">
-
-<title>VideoMatch</title>
-
-<link rel="manifest" href="/manifest.json">
-<link rel="icon" href="/icons/icon-192.png">
+<title>VideoMatch - Видео чат</title>
 
 <style>
 * {
@@ -19,65 +109,165 @@
 
 body {
   margin: 0;
-  background: #080808;
-  color: white;
   font-family: Arial, sans-serif;
+  background: #10101b;
+  color: white;
 }
 
 header {
-  background: #111;
-  padding: 18px;
-  text-align: center;
-  border-bottom: 1px solid #333;
+  background: #19192b;
+  padding: 20px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
 }
 
 .logo {
-  color: #ffe500;
-  font-size: 30px;
+  font-size: 25px;
   font-weight: bold;
+  color: #a78bfa;
+}
+
+.online {
+  color: #4ade80;
 }
 
 main {
-  min-height: 85vh;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
+  max-width: 1100px;
+  margin: 25px auto;
+  padding: 15px;
+}
+
+.videos {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 15px;
+}
+
+.video-box {
+  background: #202034;
+  border-radius: 15px;
+  overflow: hidden;
+  position: relative;
+  min-height: 250px;
+}
+
+video {
+  width: 100%;
+  height: 100%;
+  min-height: 250px;
+  object-fit: cover;
+  background: #080811;
+}
+
+.video-label {
+  position: absolute;
+  bottom: 12px;
+  left: 12px;
+  background: #0009;
+  padding: 8px 12px;
+  border-radius: 8px;
+}
+
+.status {
   text-align: center;
-  padding: 20px;
+  margin: 20px;
+  color: #c4b5fd;
 }
 
-h1 {
-  font-size: 36px;
-}
-
-p {
-  color: #bbb;
-  font-size: 17px;
+.controls {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 20px 0;
 }
 
 button {
-  background: #ffe500;
-  color: #000;
   border: none;
-  padding: 15px 25px;
-  margin: 10px;
-  border-radius: 12px;
-  font-weight: bold;
-  font-size: 16px;
+  padding: 13px 20px;
+  border-radius: 10px;
   cursor: pointer;
+  font-size: 15px;
+  font-weight: bold;
+  color: white;
+  background: #7c3aed;
 }
 
-.install {
-  background: #222;
-  color: #ffe500;
-  border: 1px solid #ffe500;
+button:hover {
+  opacity: 0.85;
 }
 
-footer {
-  text-align: center;
-  padding: 20px;
-  color: #777;
+button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.next {
+  background: #db2777;
+}
+
+.stop {
+  background: #dc2626;
+}
+
+.reactions {
+  display: flex;
+  justify-content: center;
+  gap: 12px;
+  margin: 20px;
+}
+
+.reactions button {
+  font-size: 23px;
+  background: #292942;
+  padding: 10px 15px;
+}
+
+.chat {
+  background: #202034;
+  border-radius: 15px;
+  padding: 15px;
+  margin-top: 20px;
+}
+
+.messages {
+  height: 180px;
+  overflow-y: auto;
+  padding: 10px;
+  background: #141422;
+  border-radius: 10px;
+  margin-bottom: 10px;
+}
+
+.message {
+  margin: 8px 0;
+  overflow-wrap: anywhere;
+}
+
+.chat-form {
+  display: flex;
+  gap: 10px;
+}
+
+input {
+  flex: 1;
+  min-width: 0;
+  padding: 13px;
+  border: none;
+  border-radius: 10px;
+  background: #303047;
+  color: white;
+}
+
+@media(max-width: 650px) {
+  .videos {
+    grid-template-columns: 1fr;
+  }
+
+  header {
+    padding: 15px;
+  }
 }
 </style>
 </head>
@@ -85,61 +275,344 @@ footer {
 <body>
 
 <header>
-  <div class="logo">VideoMatch</div>
+  <div class="logo">VideoMatch ❤️</div>
+  <div class="online">
+    Онлайн: <span id="online">0</span>
+  </div>
 </header>
 
 <main>
-  <h1>Запознай се лице в лице!</h1>
 
-  <p>
-    Открий нови хора и започни видеоразговори
-    директно във VideoMatch.
-  </p>
+  <div class="videos">
 
-  <button onclick="window.location.href='https://videomatch.me/'">
-    ЗАПОЧНИ СЕГА
-  </button>
+    <div class="video-box">
+      <video id="localVideo" autoplay muted playsinline></video>
+      <div class="video-label">Ти</div>
+    </div>
 
-  <button class="install" id="installButton" hidden>
-    ИНСТАЛИРАЙ ПРИЛОЖЕНИЕТО
-  </button>
+    <div class="video-box">
+      <video id="remoteVideo" autoplay playsinline></video>
+      <div class="video-label">Събеседник</div>
+    </div>
+
+  </div>
+
+  <div class="status" id="status">
+    Натисни „Намери човек“, за да започнеш.
+  </div>
+
+  <div class="controls">
+    <button id="cameraBtn">Включи камерата</button>
+    <button id="findBtn">Намери човек</button>
+    <button class="next" id="nextBtn" disabled>Следващ човек</button>
+    <button class="stop" id="stopBtn">Спри</button>
+  </div>
+
+  <h3 style="text-align:center">Реакции</h3>
+
+  <div class="reactions">
+    <button onclick="sendReaction('❤️')">❤️</button>
+    <button onclick="sendReaction('😂')">😂</button>
+    <button onclick="sendReaction('🔥')">🔥</button>
+    <button onclick="sendReaction('😍')">😍</button>
+    <button onclick="sendReaction('👍')">👍</button>
+  </div>
+
+  <div id="reactionDisplay" style="text-align:center;font-size:35px"></div>
+
+  <div class="chat">
+    <h3>Чат 💬</h3>
+
+    <div class="messages" id="messages"></div>
+
+    <form class="chat-form" id="chatForm">
+      <input id="messageInput" placeholder="Напиши съобщение..." autocomplete="off">
+      <button type="submit">Изпрати</button>
+    </form>
+  </div>
+
 </main>
 
-<footer>
-  © 2026 VideoMatch
-</footer>
+<script src="/socket.io/socket.io.js"></script>
 
 <script>
-let deferredPrompt;
+const socket = io();
 
-if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => {
-    navigator.serviceWorker.register("/service-worker.js")
-      .then(() => console.log("VideoMatch PWA активирано"))
-      .catch(error => console.error(error));
-  });
+const localVideo = document.getElementById("localVideo");
+const remoteVideo = document.getElementById("remoteVideo");
+const statusText = document.getElementById("status");
+const findBtn = document.getElementById("findBtn");
+const nextBtn = document.getElementById("nextBtn");
+const cameraBtn = document.getElementById("cameraBtn");
+const stopBtn = document.getElementById("stopBtn");
+
+let localStream = null;
+let peer = null;
+let connected = false;
+let searching = false;
+let pendingCandidates = [];
+
+const configuration = {
+  iceServers: [
+    { urls: "stun:stun.l.google.com:19302" }
+  ]
+};
+
+async function startCamera() {
+  try {
+    localStream = await navigator.mediaDevices.getUserMedia({
+      video: true,
+      audio: true
+    });
+
+    localVideo.srcObject = localStream;
+    cameraBtn.textContent = "Камерата е включена";
+    cameraBtn.disabled = true;
+
+    statusText.textContent = "Камерата е готова.";
+  } catch (error) {
+    alert("Не успяхме да включим камерата. Провери разрешенията.");
+  }
 }
 
-window.addEventListener("beforeinstallprompt", event => {
+function createPeer() {
+  peer = new RTCPeerConnection(configuration);
+
+  localStream.getTracks().forEach(track => {
+    peer.addTrack(track, localStream);
+  });
+
+  peer.ontrack = event => {
+    remoteVideo.srcObject = event.streams[0];
+  };
+
+  peer.onicecandidate = event => {
+    if (event.candidate) {
+      socket.emit("signal", {
+        candidate: event.candidate
+      });
+    }
+  };
+
+  peer.onconnectionstatechange = () => {
+    if (!peer) return;
+
+    if (peer.connectionState === "connected") {
+      statusText.textContent = "Свързани сте! ❤️";
+    }
+
+    if (["failed", "disconnected", "closed"].includes(peer.connectionState)) {
+      statusText.textContent = "Връзката прекъсна.";
+    }
+  };
+}
+
+async function startSearch() {
+  if (!localStream) {
+    await startCamera();
+  }
+
+  if (!localStream) return;
+
+  closePeer();
+
+  remoteVideo.srcObject = null;
+  pendingCandidates = [];
+  connected = false;
+  searching = true;
+
+  findBtn.disabled = true;
+  nextBtn.disabled = true;
+
+  statusText.textContent = "Търсим свободен събеседник...";
+  socket.emit("find-partner");
+}
+
+socket.on("searching", () => {
+  statusText.textContent = "Изчакваме друг потребител...";
+});
+
+socket.on("paired", async data => {
+  searching = false;
+  connected = true;
+
+  createPeer();
+
+  findBtn.disabled = true;
+  nextBtn.disabled = false;
+
+  statusText.textContent = "Намерихме ти събеседник!";
+
+  if (data.initiator) {
+    try {
+      const offer = await peer.createOffer();
+      await peer.setLocalDescription(offer);
+
+      socket.emit("signal", {
+        description: peer.localDescription
+      });
+    } catch (error) {
+      statusText.textContent = "Грешка при свързването.";
+    }
+  }
+});
+
+socket.on("signal", async data => {
+  if (!peer) return;
+
+  try {
+    if (data.description) {
+      await peer.setRemoteDescription(data.description);
+
+      if (data.description.type === "offer") {
+        const answer = await peer.createAnswer();
+        await peer.setLocalDescription(answer);
+
+        socket.emit("signal", {
+          description: peer.localDescription
+        });
+      }
+
+      for (const candidate of pendingCandidates) {
+        await peer.addIceCandidate(candidate);
+      }
+
+      pendingCandidates = [];
+    }
+
+    if (data.candidate) {
+      if (peer.remoteDescription) {
+        await peer.addIceCandidate(data.candidate);
+      } else {
+        pendingCandidates.push(data.candidate);
+      }
+    }
+  } catch (error) {
+    console.error("WebRTC error:", error);
+  }
+});
+
+function closePeer() {
+  if (peer) {
+    peer.close();
+    peer = null;
+  }
+
+  remoteVideo.srcObject = null;
+}
+
+function nextPartner() {
+  closePeer();
+  pendingCandidates = [];
+  connected = false;
+  searching = true;
+
+  socket.emit("next-partner");
+
+  nextBtn.disabled = true;
+  findBtn.disabled = true;
+
+  statusText.textContent = "Търсим следващ човек...";
+}
+
+socket.on("partner-left", () => {
+  closePeer();
+  pendingCandidates = [];
+  connected = false;
+
+  nextBtn.disabled = true;
+  findBtn.disabled = false;
+
+  statusText.textContent = "Събеседникът напусна чата.";
+});
+
+function stopChat() {
+  closePeer();
+  pendingCandidates = [];
+  connected = false;
+  searching = false;
+
+  socket.emit("leave-chat");
+
+  nextBtn.disabled = true;
+  findBtn.disabled = false;
+
+  statusText.textContent = "Чатът е спрян.";
+}
+
+cameraBtn.addEventListener("click", startCamera);
+findBtn.addEventListener("click", startSearch);
+nextBtn.addEventListener("click", nextPartner);
+stopBtn.addEventListener("click", stopChat);
+
+function sendReaction(reaction) {
+  if (!connected) {
+    alert("Първо се свържи с човек.");
+    return;
+  }
+
+  socket.emit("reaction", reaction);
+  document.getElementById("reactionDisplay").textContent = reaction;
+}
+
+socket.on("reaction", reaction => {
+  document.getElementById("reactionDisplay").textContent = reaction;
+});
+
+const chatForm = document.getElementById("chatForm");
+const messageInput = document.getElementById("messageInput");
+const messages = document.getElementById("messages");
+
+function addMessage(author, text) {
+  const div = document.createElement("div");
+  div.className = "message";
+
+  const strong = document.createElement("strong");
+  strong.textContent = author + ": ";
+
+  div.appendChild(strong);
+  div.appendChild(document.createTextNode(text));
+
+  messages.appendChild(div);
+  messages.scrollTop = messages.scrollHeight;
+}
+
+chatForm.addEventListener("submit", event => {
   event.preventDefault();
-  deferredPrompt = event;
-  document.getElementById("installButton").hidden = false;
+
+  const message = messageInput.value.trim();
+
+  if (!message) return;
+
+  if (!connected) {
+    alert("Първо се свържи с човек.");
+    return;
+  }
+
+  addMessage("Ти", message);
+  socket.emit("chat-message", message);
+
+  messageInput.value = "";
 });
 
-document.getElementById("installButton").addEventListener("click", async () => {
-  if (!deferredPrompt) return;
-
-  deferredPrompt.prompt();
-  await deferredPrompt.userChoice;
-
-  deferredPrompt = null;
-  document.getElementById("installButton").hidden = true;
+socket.on("chat-message", message => {
+  addMessage("Събеседник", message);
 });
 
-window.addEventListener("appinstalled", () => {
-  document.getElementById("installButton").hidden = true;
+socket.on("online-count", count => {
+  document.getElementById("online").textContent = count;
+});
+
+window.addEventListener("beforeunload", () => {
+  if (localStream) {
+    localStream.getTracks().forEach(track => track.stop());
+  }
 });
 </script>
 
 </body>
-</html>
+</html>`;
+
+server.listen(PORT, () => {
+  console.log("VideoMatch работи на http://localhost:" + PORT);
+});
