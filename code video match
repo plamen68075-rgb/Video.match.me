@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="bg">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#000000">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+
+<title>VideoMatch</title>
+
+<link rel="manifest" href="/manifest.json">
+<link rel="icon" href="/icons/icon-192.png">
+
+<style>
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: #080808;
+  color: white;
+  font-family: Arial, sans-serif;
+}
+
+header {
+  background: #111;
+  padding: 18px;
+  text-align: center;
+  border-bottom: 1px solid #333;
+}
+
+.logo {
+  color: #ffe500;
+  font-size: 30px;
+  font-weight: bold;
+}
+
+main {
+  min-height: 85vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 20px;
+}
+
+h1 {
+  font-size: 36px;
+}
+
+p {
+  color: #bbb;
+  font-size: 17px;
+}
+
+button {
+  background: #ffe500;
+  color: #000;
+  border: none;
+  padding: 15px 25px;
+  margin: 10px;
+  border-radius: 12px;
+  font-weight: bold;
+  font-size: 16px;
+  cursor: pointer;
+}
+
+.install {
+  background: #222;
+  color: #ffe500;
+  border: 1px solid #ffe500;
+}
+
+footer {
+  text-align: center;
+  padding: 20px;
+  color: #777;
+}
+</style>
+</head>
+
+<body>
+
+<header>
+  <div class="logo">VideoMatch</div>
+</header>
+
+<main>
+  <h1>Запознай се лице в лице!</h1>
+
+  <p>
+    Открий нови хора и започни видеоразговори
+    директно във VideoMatch.
+  </p>
+
+  <button onclick="window.location.href='https://videomatch.me/'">
+    ЗАПОЧНИ СЕГА
+  </button>
+
+  <button class="install" id="installButton" hidden>
+    ИНСТАЛИРАЙ ПРИЛОЖЕНИЕТО
+  </button>
+</main>
+
+<footer>
+  © 2026 VideoMatch
+</footer>
+
+<script>
+let deferredPrompt;
+
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/service-worker.js")
+      .then(() => console.log("VideoMatch PWA активирано"))
+      .catch(error => console.error(error));
+  });
+}
+
+window.addEventListener("beforeinstallprompt", event => {
+  event.preventDefault();
+  deferredPrompt = event;
+  document.getElementById("installButton").hidden = false;
+});
+
+document.getElementById("installButton").addEventListener("click", async () => {
+  if (!deferredPrompt) return;
+
+  deferredPrompt.prompt();
+  await deferredPrompt.userChoice;
+
+  deferredPrompt = null;
+  document.getElementById("installButton").hidden = true;
+});
+
+window.addEventListener("appinstalled", () => {
+  document.getElementById("installButton").hidden = true;
+});
+</script>
+
+</body>
+</html>
