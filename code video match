@@ -527,7 +527,14 @@ let pendingSignals = [];
 
 function queuePendingSignal(signal) {
   if (pendingSignals.length >= MAX_PENDING_SIGNALS) {
-    pendingSignals.shift();
+    // Preserve SDP offer/answer messages; discard excess ICE candidates first.
+    if (signal.description) {
+      const candidateIndex = pendingSignals.findIndex(item => item.candidate);
+      if (candidateIndex === -1) return;
+      pendingSignals.splice(candidateIndex, 1);
+    } else {
+      return;
+    }
   }
   pendingSignals.push(signal);
 }
