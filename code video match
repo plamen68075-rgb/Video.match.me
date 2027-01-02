@@ -17,6 +17,21 @@ function sharedInterestCount(firstId, secondId) {
   return (userInterests.get(secondId) || []).filter(item => first.has(item)).length;
 }
 
+function allowSocketEvent(socket, eventName, limit, windowMs) {
+  const now = Date.now();
+  const buckets = socket.data.rateLimits || (socket.data.rateLimits = new Map());
+  const bucket = buckets.get(eventName) || { startedAt: now, count: 0 };
+
+  if (now - bucket.startedAt >= windowMs) {
+    bucket.startedAt = now;
+    bucket.count = 0;
+  }
+
+  bucket.count += 1;
+  buckets.set(eventName, bucket);
+  return bucket.count <= limit;
+}
+
 app.get("/", (req, res) => {
   res.setHeader("Content-Type", "text/html; charset=utf-8");
   res.send(page);
@@ -49,8 +64,16 @@ function findPartner(socket, interests) {
   const queueIndex = waitingUsers.indexOf(socket.id);
   if (queueIndex !== -1) waitingUsers.splice(queueIndex, 1);
 
+  // Remove disconnected or already-paired entries before matching.
+  for (let index = waitingUsers.length - 1; index >= 0; index -= 1) {
+    const queuedId = waitingUsers[index];
+    if (!io.sockets.sockets.has(queuedId) || partners.has(queuedId)) {
+      waitingUsers.splice(index, 1);
+    }
+  }
+
   const candidates = waitingUsers
-    .filter(id => id !== socket.id && io.sockets.sockets.has(id))
+    .filter(id => id !== socket.id && io.sockets.sockets.has(id) && !partners.has(id))
     .map(id => ({ id, score: sharedInterestCount(socket.id, id) }))
     .sort((a, b) => b.score - a.score);
 
@@ -74,10 +97,12 @@ io.on("connection", (socket) => {
   io.emit("online-count", io.engine.clientsCount);
 
   socket.on("find-partner", (interests) => {
+    if (!allowSocketEvent(socket, "find-partner", 5, 10000)) return;
     findPartner(socket, interests);
   });
 
   socket.on("signal", (data) => {
+    if (!allowSocketEvent(socket, "signal", 120, 10000)) return;
     const partnerId = partners.get(socket.id);
     if (!partnerId || !data || typeof data !== "object") return;
 
@@ -117,6 +142,7 @@ io.on("connection", (socket) => {
   });
 
   socket.on("chat-message", (message) => {
+    if (!allowSocketEvent(socket, "chat-message", 8, 5000)) return;
     const partnerId = partners.get(socket.id);
     if (!partnerId || typeof message !== "string") return;
 
@@ -125,6 +151,7 @@ io.on("connection", (socket) => {
   });
 
   socket.on("reaction", (reaction) => {
+    if (!allowSocketEvent(socket, "reaction", 8, 5000)) return;
     const partnerId = partners.get(socket.id);
     const allowedReactions = ["❤️", "😂", "🔥", "😍", "👍"];
     if (partnerId && allowedReactions.includes(reaction)) {
@@ -133,6 +160,7 @@ io.on("connection", (socket) => {
   });
 
   socket.on("next-partner", (interests) => {
+    if (!allowSocketEvent(socket, "next-partner", 5, 10000)) return;
     disconnectPair(socket.id);
     findPartner(socket, interests);
   });
