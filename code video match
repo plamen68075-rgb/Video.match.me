@@ -860,6 +860,8 @@ const chatForm = document.getElementById("chatForm");
 const messageInput = document.getElementById("messageInput");
 const messages = document.getElementById("messages");
 
+const MAX_VISIBLE_MESSAGES = 200;
+
 function addMessage(author, text) {
   const div = document.createElement("div");
   div.className = "message";
@@ -871,6 +873,13 @@ function addMessage(author, text) {
   div.appendChild(document.createTextNode(text));
 
   messages.appendChild(div);
+
+  // Keep long-running chats bounded so the page does not accumulate
+  // an unlimited number of message nodes in memory.
+  while (messages.children.length > MAX_VISIBLE_MESSAGES) {
+    messages.removeChild(messages.firstElementChild);
+  }
+
   messages.scrollTop = messages.scrollHeight;
 }
 
